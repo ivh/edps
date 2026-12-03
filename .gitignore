@@ -2,3 +2,4 @@ docs/
 *.log
 workflows/
 claude-sessions/
+__pycache__/
