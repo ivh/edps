@@ -1,19 +1,43 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["edps", "pyesorex", "pycpl", "numpy<2.4"]
+#
+# [tool.uv.sources]
+# pycpl = { index = "pycpl" }
+#
+# [[tool.uv.index]]
+# name = "pycpl"
+# url = "https://ivh.github.io/pycpl/simple/"
+#
+# [[tool.uv.index]]
+# name = "eso"
+# url = "https://ftp.eso.org/pub/dfs/pipelines/libraries/"
+# ///
 """Run an EDPS workflow in-process, without the edps-server / client split.
 
 Drives the same EDPS object the server wraps (as EDPS's own integration tests do),
 blocks until all jobs finish, and exits non-zero if any job failed.
 
     uv run edps-run -w crires.crires_wkf -i raw/ static/ -t science_nodding -o run1
+    uv run https://ivh.github.io/edps/edps_run.py ...   # standalone, deps from the header
 
 Everything (job dirs, job DB, log, packaged products) goes under the -o directory,
 so runs are independent and need no reset.
 """
+import os
+import sys
+
+# A DYLD_LIBRARY_PATH holding a system CPL would shadow the one bundled with pycpl.
+# dyld reads it only at process start, so dropping it means re-exec'ing ourselves.
+if sys.platform == "darwin" and "DYLD_LIBRARY_PATH" in os.environ:
+    env = {k: v for k, v in os.environ.items() if k != "DYLD_LIBRARY_PATH"}
+    os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], env)
+
 import argparse
+import configparser
 import glob
 import json
-import os
 import re
-import sys
 import time
 from pathlib import Path
 
@@ -21,7 +45,8 @@ from edps.client.ProcessingJobStatus import ProcessingJobStatus as S
 from edps.client.ProcessingRequest import ProcessingRequest
 from edps.client.ReportsConfiguration import ReportsConfiguration
 from edps.client.RequestParameters import RequestParameters
-from edps.scripts.server import load_config, setup_edps_from_dict
+from edps.config.configuration import Configuration
+from edps.scripts.server import setup_edps_from_dict
 
 REPORT_TYPES = {"raw": ["RAW"], "reduced": ["REDUCED"], "all": ["RAW", "REDUCED"], "none": []}
 
@@ -40,6 +65,18 @@ def logging_config(logfile: Path, verbose: bool) -> dict:
     }
 
 
+def load_config(config_file: Path, overrides: dict) -> Configuration:
+    # unlike edps.scripts.server.load_config, tolerates a missing file / missing sections
+    config = configparser.ConfigParser()
+    config.read(config_file)
+    for section, params in overrides.items():
+        if not config.has_section(section):
+            config.add_section(section)
+        for option, value in params.items():
+            config.set(section, option, value)
+    return Configuration(config)
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("-w", "--workflow", required=True, help='e.g. "crires.crires_wkf"')
@@ -48,8 +85,9 @@ def parse_args():
     p.add_argument("-m", "--meta-targets", nargs="*", default=None,
                    help="meta-targets (default: science, if no -t given)")
     p.add_argument("-o", "--output-dir", default="edps_run", help="run directory (default: ./edps_run)")
-    p.add_argument("-c", "--config", default="~/.edps/application.properties",
-                   help="base EDPS properties file; the run-specific paths are overridden")
+    p.add_argument("-c", "--config",
+                   help="base EDPS properties file; the run-specific paths are overridden "
+                        "(default: ~/.edps/application.properties if it exists, else EDPS defaults)")
     p.add_argument("--workflow-dir", help="override [application] workflow_dir (comma-separated)")
     p.add_argument("--esorex", help="override [executor] esorex_path, e.g. a wrapper for a scratch build")
     p.add_argument("--recipe-dir", help="sets (PY)ESOREX_PLUGIN_DIR, e.g. $CPLDIR/lib/esopipes-plugins/cr2re-1.6.14")
@@ -74,8 +112,8 @@ def main():
     out = Path(a.output_dir).expanduser().resolve()
     jobs_dir = out / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
-    config_file = Path(a.config).expanduser()
-    if not config_file.is_file():
+    config_file = Path(a.config or "~/.edps/application.properties").expanduser()
+    if a.config and not config_file.is_file():
         sys.exit(f"config file not found: {config_file}")
 
     # jobs inherit this process's environment, and EDPS dumps all of it into each job's cmdline.sh
@@ -117,7 +155,7 @@ def main():
         reports_configuration=ReportsConfiguration(task_names=["ALL"], report_types=REPORT_TYPES[a.report_type]),
     )
 
-    edps = setup_edps_from_dict(load_config(str(config_file), overrides),
+    edps = setup_edps_from_dict(load_config(config_file, overrides),
                                 logging_config(out / "edps.log", a.verbose))
     try:
         if a.workflow not in edps.workflows:

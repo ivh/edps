@@ -40,6 +40,23 @@ env -u DYLD_LIBRARY_PATH uv run edps-run -w crires.crires_wkf \
 
 From elsewhere: `uv run --project ~/edps edps-run ...`
 
+### Standalone, without cloning this repo
+
+`edps_run.py` carries its dependencies and package indexes (ESO's for `edps`/`pyesorex`,
+ivh.github.io/pycpl for `pycpl`) in a PEP 723 header, so uv can run it straight from a URL:
+
+```bash
+uv run https://ivh.github.io/edps/edps_run.py -w crires.crires_wkf \
+    --workflow-dir ~/EDPS_workflows -i raw/ static/ -t science_nodding -o run1
+```
+
+- Without `~/.edps/application.properties` it uses EDPS's built-in defaults; `-c` picks another file.
+- On macOS it restarts itself without `DYLD_LIBRARY_PATH`, so no `env -u` is needed. Jobs
+  don't inherit the variable either.
+- It still needs the pipeline itself: workflows, recipes (`--recipe-dir`, `--esorex`) and static calibrations.
+  `--workflow-dir` must point at the directory *containing* `crires/`, because EDPS takes
+  the package name from the directory name.
+
 ## Notes
 
 Apart from that, there are a few random markdown files, resulting from conversations
