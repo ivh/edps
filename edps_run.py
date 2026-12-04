@@ -34,12 +34,14 @@ if sys.platform == "darwin" and "DYLD_LIBRARY_PATH" in os.environ:
     os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], env)
 
 import argparse
+import atexit
 import configparser
 import glob
 import json
 import logging
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -79,9 +81,28 @@ def load_config(config_file: Path, overrides: dict) -> Configuration:
     return Configuration(config)
 
 
+def alias_workflow_dirs(workflow_dir: str) -> str:
+    """EDPS takes the package name from the directory name, so a source tree's workflows/
+    holding crires_wkf.py is invisible; expose such dirs as <tmp>/crires instead."""
+    tmp = None
+    entries = []
+    for entry in (e.strip() for e in workflow_dir.split(",") if e.strip()):
+        d = Path(entry).expanduser().resolve()
+        pkgs = {f.name.split("_")[0] for f in d.glob("*_wkf.py")} if d.is_dir() else set()
+        if len(pkgs) != 1 or d.name in pkgs:
+            entries.append(str(d))
+            continue
+        if tmp is None:
+            tmp = Path(tempfile.mkdtemp(prefix="edps-run-wkf-"))
+            atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / pkgs.pop()).symlink_to(d)
+        entries.append(str(tmp))
+    return ",".join(dict.fromkeys(entries))
+
+
 def list_workflows(a) -> int:
     from edps.scripts import server
-    overrides = {"application": {"workflow_dir": a.workflow_dir}} if a.workflow_dir else {}
+    overrides = {"application": {"workflow_dir": alias_workflow_dirs(a.workflow_dir)}} if a.workflow_dir else {}
     if a.esorex:
         overrides["executor"] = {"esorex_path": a.esorex}
     config = load_config(Path(a.config or "~/.edps/application.properties").expanduser(), overrides)
@@ -94,7 +115,7 @@ def list_workflows(a) -> int:
         print(f"no workflows found in {workflow_dir}", file=sys.stderr)
         return 1
     for name in sorted(workflows):
-        print(f"{name}  {workflows[name]}")
+        print(f"{name}  {Path(workflows[name]).resolve()}")
     return 0
 
 
@@ -109,7 +130,8 @@ def parse_args():
     p.add_argument("-c", "--config",
                    help="base EDPS properties file; the run-specific paths are overridden "
                         "(default: ~/.edps/application.properties if it exists, else EDPS defaults)")
-    p.add_argument("--workflow-dir", help="override [application] workflow_dir (comma-separated)")
+    p.add_argument("--workflow-dir", help="override [application] workflow_dir (comma-separated); "
+                        "a dir holding <pkg>_wkf.py but not named <pkg> is aliased")
     p.add_argument("--esorex", help="override [executor] esorex_path, e.g. a wrapper for a scratch build")
     p.add_argument("--recipe-dir", help="sets (PY)ESOREX_PLUGIN_DIR, e.g. $CPLDIR/lib/esopipes-plugins/cr2re-1.6.14")
     p.add_argument("--keep-secrets", action="store_true",
@@ -157,7 +179,7 @@ def main():
         "cleanup": {"enabled": "False"},
     }
     if a.workflow_dir:
-        overrides.setdefault("application", {})["workflow_dir"] = a.workflow_dir
+        overrides.setdefault("application", {})["workflow_dir"] = alias_workflow_dirs(a.workflow_dir)
     if a.esorex:
         overrides["executor"]["esorex_path"] = a.esorex
     if a.cores:

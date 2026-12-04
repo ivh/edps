@@ -54,8 +54,9 @@ uv run https://ivh.github.io/edps/edps_run.py -w crires.crires_wkf \
 - On macOS it restarts itself without `DYLD_LIBRARY_PATH`, so no `env -u` is needed. Jobs
   don't inherit the variable either.
 - It still needs the pipeline itself: workflows, recipes (`--recipe-dir`, `--esorex`) and static calibrations.
-  `--workflow-dir` must point at the directory *containing* `crires/`, because EDPS takes
-  the package name from the directory name.
+  EDPS takes the package name from the directory name, so it only finds `crires_wkf.py` in a
+  directory called `crires/`; `--workflow-dir` also accepts the source tree's `workflows/` directly
+  and aliases it via a temporary symlink.
 
 ## Notes
 
