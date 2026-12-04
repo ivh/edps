@@ -99,7 +99,7 @@ def list_workflows(a) -> int:
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="edps-run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("-w", "--workflow", help='e.g. "crires.crires_wkf" (required unless -lw)')
     p.add_argument("-i", "--inputs", nargs="+", help="input files or directories (required unless -lw)")
     p.add_argument("-t", "--targets", nargs="*", default=[], help="target tasks")
