@@ -37,7 +37,9 @@ import argparse
 import configparser
 import glob
 import json
+import logging
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -77,10 +79,29 @@ def load_config(config_file: Path, overrides: dict) -> Configuration:
     return Configuration(config)
 
 
+def list_workflows(a) -> int:
+    from edps.scripts import server
+    overrides = {"application": {"workflow_dir": a.workflow_dir}} if a.workflow_dir else {}
+    if a.esorex:
+        overrides["executor"] = {"esorex_path": a.esorex}
+    config = load_config(Path(a.config or "~/.edps/application.properties").expanduser(), overrides)
+    # same fallback as setup_edps_from_dict, without starting EDPS
+    esorex_path = Path(shutil.which(config.esorex_path) or config.esorex_path)
+    workflow_dir = config.workflow_dir or str(esorex_path.parent.parent / "share/esopipes/workflows")
+    server.server_logger = logging.getLogger("ServerController")  # workflow_autodiscovery logs via this global
+    workflows = server.workflow_autodiscovery(workflow_dir)
+    if not workflows:
+        print(f"no workflows found in {workflow_dir}", file=sys.stderr)
+        return 1
+    for name in sorted(workflows):
+        print(f"{name}  {workflows[name]}")
+    return 0
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-w", "--workflow", required=True, help='e.g. "crires.crires_wkf"')
-    p.add_argument("-i", "--inputs", nargs="+", required=True, help="input files or directories")
+    p.add_argument("-w", "--workflow", help='e.g. "crires.crires_wkf" (required unless -lw)')
+    p.add_argument("-i", "--inputs", nargs="+", help="input files or directories (required unless -lw)")
     p.add_argument("-t", "--targets", nargs="*", default=[], help="target tasks")
     p.add_argument("-m", "--meta-targets", nargs="*", default=None,
                    help="meta-targets (default: science, if no -t given)")
@@ -102,13 +123,19 @@ def parse_args():
     p.add_argument("-wps", "--workflow-parameter-set")
     p.add_argument("-rps", "--recipe-parameter-set")
     p.add_argument("-rt", "--report-type", choices=REPORT_TYPES, default="none")
+    p.add_argument("-lw", "--list-workflows", action="store_true", help="list available workflows and exit")
     p.add_argument("-od", "--organize-data", action="store_true", help="association only, print jobs as JSON")
     p.add_argument("-v", "--verbose", action="store_true", help="EDPS INFO log on stderr (always in edps.log)")
-    return p.parse_args()
+    a = p.parse_args()
+    if not a.list_workflows and not (a.workflow and a.inputs):
+        p.error("-w and -i are required (unless -lw)")
+    return a
 
 
 def main():
     a = parse_args()
+    if a.list_workflows:
+        return list_workflows(a)
     out = Path(a.output_dir).expanduser().resolve()
     jobs_dir = out / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)

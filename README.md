@@ -27,7 +27,7 @@ env -u DYLD_LIBRARY_PATH uv run edps-run -w crires.crires_wkf \
 - Everything (job dirs, job DB, `edps.log`, packaged products) goes under `-o`, so runs
   are independent: no shared port, no stale jobs, no `edps -r` needed.
 - `~/.edps/application.properties` is the base config; `--workflow-dir`, `--esorex`,
-  `--cores` and `--set SECTION OPTION VALUE` override it per run. `-t/-m/-wp/-rp/-wps/-rps/-od`
+  `--cores` and `--set SECTION OPTION VALUE` override it per run. `-lw/-t/-m/-wp/-rp/-wps/-rps/-od`
   work as in `edps`.
 - `--recipe-dir` sets `ESOREX_PLUGIN_DIR` and `PYESOREX_PLUGIN_DIR`. Recipes built against a
   separately installed CPL (e.g. kitinstall) need the C `esorex` (`--esorex esorex`);
