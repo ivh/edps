@@ -24,6 +24,10 @@ env -u DYLD_LIBRARY_PATH uv run edps-run -w crires.crires_wkf \
     --recipe-dir ~/pipes/kitinstall/lib/esopipes-plugins/cr2re-1.6.14 -o run1
 ```
 
+- `-n` (dry run) classifies and associates only, and prints category counts, unused files and the
+  jobs in execution order with recipe, inputs, associated calibrations and the jobs each depends on
+  (`-v` adds setup keywords and file names). `-c` prints each file's category, `-od` the raw
+  association JSON. None of these write to `-o`.
 - Everything (job dirs, job DB, `edps.log`, packaged products) goes under `-o`, so runs
   are independent: no shared port, no stale jobs, no `edps -r` needed.
 - `~/.edps/application.properties` is the base config; `--workflow-dir`, `--esorex`,
@@ -50,7 +54,7 @@ uv run https://ivh.github.io/edps/edps_run.py -w crires.crires_wkf \
     --workflow-dir ~/EDPS_workflows -i raw/ static/ -t science_nodding -o run1
 ```
 
-- Without `~/.edps/application.properties` it uses EDPS's built-in defaults; `-c` picks another file.
+- Without `~/.edps/application.properties` it uses EDPS's built-in defaults; `--config` picks another file.
 - On macOS it restarts itself without `DYLD_LIBRARY_PATH`, so no `env -u` is needed. Jobs
   don't inherit the variable either.
 - It still needs the pipeline itself: workflows, recipes (`--recipe-dir`, `--esorex`) and static calibrations.

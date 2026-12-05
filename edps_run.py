@@ -37,12 +37,14 @@ import argparse
 import atexit
 import configparser
 import glob
+import graphlib
 import json
 import logging
 import re
 import shutil
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 from edps.client.ProcessingJobStatus import ProcessingJobStatus as S
@@ -127,7 +129,7 @@ def parse_args():
     p.add_argument("-m", "--meta-targets", nargs="*", default=None,
                    help="meta-targets (default: science, if no -t given)")
     p.add_argument("-o", "--output-dir", default="edps_run", help="run directory (default: ./edps_run)")
-    p.add_argument("-c", "--config",
+    p.add_argument("--config",
                    help="base EDPS properties file; the run-specific paths are overridden "
                         "(default: ~/.edps/application.properties if it exists, else EDPS defaults)")
     p.add_argument("--workflow-dir", help="override [application] workflow_dir (comma-separated); "
@@ -146,6 +148,9 @@ def parse_args():
     p.add_argument("-rps", "--recipe-parameter-set")
     p.add_argument("-rt", "--report-type", choices=REPORT_TYPES, default="none")
     p.add_argument("-lw", "--list-workflows", action="store_true", help="list available workflows and exit")
+    p.add_argument("-n", "--dry-run", action="store_true",
+                   help="classify and associate only, print the jobs that would run (-v: with files)")
+    p.add_argument("-c", "--classify", action="store_true", help="print each input file's category and exit")
     p.add_argument("-od", "--organize-data", action="store_true", help="association only, print jobs as JSON")
     p.add_argument("-v", "--verbose", action="store_true", help="EDPS INFO log on stderr (always in edps.log)")
     a = p.parse_args()
@@ -158,7 +163,11 @@ def main():
     a = parse_args()
     if a.list_workflows:
         return list_workflows(a)
-    out = Path(a.output_dir).expanduser().resolve()
+    if a.dry_run or a.classify or a.organize_data:
+        out = Path(tempfile.mkdtemp(prefix="edps-run-dry-"))
+        atexit.register(shutil.rmtree, out, ignore_errors=True)
+    else:
+        out = Path(a.output_dir).expanduser().resolve()
     jobs_dir = out / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     config_file = Path(a.config or "~/.edps/application.properties").expanduser()
@@ -211,13 +220,70 @@ def main():
             print(f"workflow {a.workflow!r} not found; known: {', '.join(sorted(edps.workflows))}",
                   file=sys.stderr)
             return 2
+        if a.classify:
+            for f in sorted(edps.classify_files(request), key=lambda f: f.name):
+                print(f.name, f.category or "NONE")
+            return 0
         if a.organize_data:
             jobs = edps.organise_data(request)
             print(json.dumps([json.loads(j.model_dump_json()) for j in jobs], indent=2))
             return 0
+        if a.dry_run:
+            return dry_run(edps, request, a.verbose)
         return run(edps, request, jobs_dir)
     finally:
         edps.shutdown()
+
+
+def dry_run(edps, request, verbose: bool) -> int:
+    files = edps.classify_files(request)
+    jobs = edps.organise_data(request)
+    cats = Counter(f.category or "unclassified" for f in files)
+    print(f"{len({f.name for f in files})} input files classified:")
+    for cat, n in sorted(cats.items(), key=lambda c: (-c[1], c[0])):
+        print(f"  {n:5d}  {cat}")
+
+    used = {f.name for j in jobs for f in j.input_files + j.associated_files}
+    unused = Counter(f.category or "unclassified" for f in files if f.name not in used)
+    if unused:
+        print(f"{sum(unused.values())} not used by any job: "
+              + ", ".join(f"{c}×{n}" for c, n in sorted(unused.items())))
+    if not jobs:
+        print("no jobs would be created")
+        return 1
+
+    by_id = {j.job_id: j for j in jobs}
+    deps = {j.job_id: [d for d in j.input_job_ids + j.associated_job_ids if d in by_id] for j in jobs}
+    ts = graphlib.TopologicalSorter(deps)
+    ts.prepare()
+    order = []
+    while ts.is_active():
+        ready = sorted(ts.get_ready(), key=lambda jid: (by_id[jid].mjdobs or 0, by_id[jid].task_name))
+        order += ready
+        ts.done(*ready)
+    num = {jid: i for i, jid in enumerate(order, 1)}
+    tw = max(len(j.task_name) for j in jobs)
+    rw = max(len(j.command or "") for j in jobs)
+
+    def cat_counts(fs):
+        return " ".join(f"{c}×{n}" if n > 1 else c for c, n in sorted(Counter(f.category for f in fs).items()))
+
+    print(f"\n{len(jobs)} jobs, in execution order:")
+    for jid in order:
+        j = by_id[jid]
+        flag = "" if j.complete else "  INCOMPLETE"
+        line = f"{num[jid]:3d}  {j.task_name:{tw}s}  {j.command or '':{rw}s}  {cat_counts(j.input_files)}"
+        if j.associated_files:
+            line += f"  + {cat_counts(j.associated_files)}"
+        if deps[jid]:
+            line += "  <- " + ",".join(str(num[d]) for d in sorted(deps[jid], key=num.get))
+        print(line + flag)
+        if verbose:
+            if j.setup:
+                print("       setup: " + " ".join(f"{k}={v}" for k, v in j.setup.items()))
+            for f in sorted(j.input_files + j.associated_files, key=lambda f: (f.category, f.name)):
+                print(f"       {f.category:20s} {f.name}")
+    return 0 if all(j.complete for j in jobs) else 1
 
 
 def run(edps, request, jobs_dir: Path) -> int:
